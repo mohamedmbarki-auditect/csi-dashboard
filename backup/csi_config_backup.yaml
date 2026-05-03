@@ -1,0 +1,92 @@
+# CSI Server Dashboard v2 Configuration
+
+# ESP32 Serial Connection
+serial:
+  port: "auto"           # Auto-detect or specific port (e.g. /dev/ttyACM0)
+  baud_rate: 115200
+  reconnect_attempts: 10
+  reconnect_delay: 2.0
+
+# Data Collection
+collection:
+  buffer_size: 256        # Frame buffer size
+  sampling_rate: 100      # Hz (expected from ESP32)
+
+# Signal Processing
+processing:
+  n_subcarriers: 128      # HT40 with LLTF+HTLTF+STBC+MERGE (v2 firmware defaults)
+  window_size: 75         # Sliding window size for detection
+  window_overlap: 0.5
+
+  # Filter pipeline (applied in order)
+  filters:
+    enable_reorder: false
+    enable_carrier_null: false
+    enable_phase_unwrap: false
+    enable_agc: false
+    enable_rssi_smooth: false
+    enable_sto_correction: true
+    enable_phase_delta: true
+    agc_gain: 1000.0
+    rssi_alpha: 0.02
+
+  # Detection features
+  enable_hampel: false
+  enable_lowpass: false
+  lowpass_cutoff: 11.0
+  hampel_window: 7
+  hampel_threshold: 5.0
+
+  # Entropy settings
+  entropy_bins: 10        # Number of histogram bins for Shannon entropy
+  entropy_window: 50      # Rolling window for entropy calculation
+
+# Storage
+storage:
+  db_path: "data/csi_data.db"
+  batch_size: 100         # Frames per batch insert
+  flush_interval: 2.0     # Seconds between flushes
+  retention_days: 7       # Auto-delete data older than N days
+
+# Web Server
+server:
+  host: "0.0.0.0"
+  port: 8080
+  ws_update_interval: 0.5  # Seconds between WebSocket pushes (2 Hz)
+  max_history_points: 5000  # Max points per chart series
+
+# Detection
+detection:
+  algorithm: "mvs"
+  threshold_factor: 1.1
+  threshold_mode: "auto"
+  calibration_samples: 700
+
+  mvs:
+    window_size: 75
+    threshold_mode: "auto"
+    threshold_factor: 1.1
+    calibration_samples: 700
+
+  isolation_forest:
+    n_estimators: 100
+    contamination: 0.05
+    calibration_samples: 500
+    features: ["std", "iqr", "entropy", "kurtosis"]
+
+  dcn:
+    min_phase1_samples: 30
+    min_phase2_samples: 30
+    latent_dim: 10
+    n_clusters: 2
+    epochs: 50
+    batch_size: 32
+    lr: 0.001
+    crop_h: 26
+    crop_w: 38
+
+# Logging
+logging:
+  level: "INFO"
+  file: "logs/csi_v2.log"
+  console: true
