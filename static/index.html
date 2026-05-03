@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CSI Dashboard v2 — Real-time WiFi Sensing</title>
+<script src="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.iife.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.min.css">
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --border: #2a2d3a;
+    --text: #e0e0e0;
+    --text-dim: #888;
+    --accent: #4fc3f7;
+    --accent2: #ff8a65;
+    --accent3: #81c784;
+    --accent4: #ce93d8;
+    --accent5: #ffd54f;
+    --accent6: #ef5350;
+    --present: #4caf50;
+    --absent: #ef5350;
+    --calibrating: #ff9800;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
+
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .header h1 { font-size: 18px; font-weight: 600; }
+  .header .status { display: flex; gap: 16px; font-size: 13px; color: var(--text-dim); align-items: center; }
+  .header .status .indicator { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  .header .status .indicator.on { background: var(--accent3); }
+  .header .status .indicator.off { background: var(--accent6); }
+
+  .presence-badge {
+    padding: 2px 12px; border-radius: 4px; font-weight: 700; font-size: 12px;
+    text-transform: uppercase; letter-spacing: 0.5px; transition: all 0.3s;
+  }
+  .presence-badge.present { background: var(--present); color: #fff; box-shadow: 0 0 8px rgba(76,175,80,0.4); }
+  .presence-badge.absent { background: var(--absent); color: #fff; }
+  .presence-badge.calibrating { background: var(--calibrating); color: #fff; }
+
+  .channel-badge {
+    background: var(--accent); color: #000; padding: 2px 10px; border-radius: 4px;
+    font-weight: 700; font-size: 13px; font-family: monospace;
+  }
+
+  .main { display: grid; grid-template-columns: 1fr 280px; height: calc(100vh - 50px); }
+
+  .chart-grid {
+    display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr 1fr 1fr;
+    gap: 2px; padding: 4px; overflow: hidden;
+  }
+  .chart-cell {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 4px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .chart-cell.span-2 { grid-column: 1 / -1; }
+  .chart-cell .title {
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;
+    padding: 6px 10px 2px; color: var(--text-dim); display: flex; align-items: center; gap: 8px;
+  }
+  .chart-cell .plot-wrap { flex: 1; padding: 2px 6px 4px; }
+
+  .sidebar {
+    background: var(--surface); border-left: 1px solid var(--border);
+    padding: 12px; overflow-y: auto; font-size: 12px;
+  }
+  .sidebar h3 { font-size: 12px; font-weight: 600; margin: 12px 0 6px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; }
+  .sidebar h3:first-child { margin-top: 0; }
+
+  .setting-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; }
+  .setting-row label { color: var(--text); }
+  .setting-row input[type="number"] { width: 70px; background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 3px 6px; border-radius: 3px; font-size: 12px; }
+  .setting-row input[type="checkbox"] { accent-color: var(--accent); }
+
+  .btn {
+    width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 4px;
+    background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; margin-top: 4px;
+  }
+  .btn:hover { background: var(--border); }
+  .btn-primary { background: #1a3a5c; border-color: var(--accent); color: var(--accent); }
+  .btn-primary:hover { background: #1e4a6e; }
+  .btn-warn { background: #3a2a1a; border-color: var(--calibrating); color: var(--calibrating); }
+  .btn-warn:hover { background: #4a3a2a; }
+
+  .btn-row { display: flex; gap: 4px; margin-top: 4px; }
+  .btn-row .btn { margin-top: 0; }
+
+  .stats-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+  .stat-box { background: var(--bg); border: 1px solid var(--border); border-radius: 3px; padding: 6px 8px; }
+  .stat-box .label { font-size: 10px; color: var(--text-dim); text-transform: uppercase; }
+  .stat-box .value { font-size: 16px; font-weight: 600; color: var(--accent); }
+
+  .uplot { font-size: 11px !important; }
+  .uplot .u-legend {
+    font-size: 10px !important;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 4px 8px !important;
+    background: var(--bg) !important;
+    border-top: 1px solid var(--border) !important;
+  }
+  .uplot .u-legend .u-series { padding: 2px 0 !important; }
+  .uplot .u-legend .u-marker {
+    width: 20px !important;
+    height: 2px !important;
+    border-radius: 1px !important;
+    margin-right: 4px !important;
+    vertical-align: middle !important;
+  }
+  .uplot .u-legend .u-label { color: var(--text-dim) !important; }
+  .uplot .u-legend .u-value { color: var(--text) !important; font-weight: 600; margin-left: 4px; }
+
+  .ch-btn { transition: background 0.15s, border-color 0.15s; }
+  .ch-btn.ch-active { background: var(--accent) !important; color: #000 !important; border-color: var(--accent) !important; font-weight: 700; }
+
+  .sidebar select {
+    width: 100%; background: var(--bg); border: 1px solid var(--border);
+    color: var(--text); padding: 4px; border-radius: 3px; font-size: 12px;
+  }
+
+  .dcn-panel { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 8px; margin-top: 6px; }
+  .dcn-panel .phase-label { font-size: 11px; color: var(--calibrating); font-weight: 600; margin-bottom: 6px; }
+  .dcn-panel .progress-row { display: flex; justify-content: space-between; color: var(--text-dim); font-size: 10px; margin-bottom: 2px; }
+  .dcn-panel .progress-bar { background: #333; border-radius: 3px; height: 8px; overflow: hidden; margin-bottom: 6px; }
+  .dcn-panel .progress-bar .fill { height: 100%; transition: width 0.3s; }
+  .dcn-panel .phase-btn {
+    width: 100%; padding: 6px; border: 1px solid var(--calibrating); border-radius: 3px;
+    background: #3a2a1a; color: var(--calibrating); cursor: pointer; font-size: 11px; font-weight: 600;
+    transition: background 0.2s, border-color 0.2s;
+  }
+  .dcn-panel .phase-btn:hover { background: #4a3a2a; }
+  .dcn-panel .phase-btn:disabled { opacity: 0.5; cursor: default; }
+  .dcn-panel .phase-btn.recording { background: #1a3a2a; border-color: var(--present); color: var(--present); animation: pulse-border 1.5s infinite; }
+  .dcn-panel .phase-btn.train { background: #1a2a3a; border-color: var(--accent); color: var(--accent); }
+  @keyframes pulse-border { 0%,100% { opacity: 1; } 50% { opacity: 0.7; } }
+
+  .num-input {
+    width: 70px; background: var(--bg); border: 1px solid var(--border);
+    color: var(--text); padding: 3px 6px; border-radius: 3px; font-size: 12px;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>CSI Dashboard v2</h1>
+  <div class="status">
+    <span class="presence-badge calibrating" id="presenceBadge">—</span>
+    <span class="channel-badge" id="current-channel">Ch —</span>
+    <span><span class="indicator off" id="connIndicator"></span> <span id="connText">Connecting...</span></span>
+    <span id="frameCount">0 frames</span>
+    <span id="packetRate">0 pkt/s</span>
+    <span id="calStatus">Calibrating...</span>
+  </div>
+</div>
+
+<div class="main">
+  <div class="chart-grid">
+    <div class="chart-cell span-2">
+      <div class="title">Presence Probability</div>
+      <div class="plot-wrap" id="plot-presence"></div>
+    </div>
+    <div class="chart-cell">
+      <div class="title">Amplitude Spectrum (per subcarrier)</div>
+      <div class="plot-wrap" id="plot-spectrum-amp"></div>
+    </div>
+    <div class="chart-cell">
+      <div class="title">Phase Spectrum (per subcarrier)</div>
+      <div class="plot-wrap" id="plot-spectrum-phase"></div>
+    </div>
+    <div class="chart-cell">
+      <div class="title">Spatial Turbulence & Variance</div>
+      <div class="plot-wrap" id="plot-turbulence"></div>
+    </div>
+    <div class="chart-cell">
+      <div class="title">Entropy (Shannon + Spectral)</div>
+      <div class="plot-wrap" id="plot-entropy"></div>
+    </div>
+    <div class="chart-cell">
+      <div class="title">Distribution Features (Kurtosis & Skewness)</div>
+      <div class="plot-wrap" id="plot-features"></div>
+    </div>
+    <div class="chart-cell">
+      <div class="title">RSSI & Mean Amplitude</div>
+      <div class="plot-wrap" id="plot-rssi"></div>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <h3>Status</h3>
+    <div class="stats-grid">
+      <div class="stat-box"><div class="label">Frames</div><div class="value" id="stat-frames">0</div></div>
+      <div class="stat-box"><div class="label">Presence</div><div class="value" id="stat-presence">—</div></div>
+      <div class="stat-box"><div class="label">Turbulence</div><div class="value" id="stat-turb">—</div></div>
+      <div class="stat-box"><div class="label">RSSI</div><div class="value" id="stat-rssi">—</div></div>
+      <div class="stat-box"><div class="label">AGC Gain</div><div class="value" id="stat-agc">—</div></div>
+      <div class="stat-box"><div class="label">FFT Gain</div><div class="value" id="stat-fft">—</div></div>
+      <div class="stat-box"><div class="label">Gain Comp</div><div class="value" id="stat-comp">—</div></div>
+    </div>
+
+    <h3>Detection</h3>
+    <select id="detector-select">
+      <option value="mvs">MVS (Moving Variance)</option>
+      <option value="isolation_forest">Isolation Forest</option>
+      <option value="dcn">DCN (Deep Clustering)</option>
+    </select>
+    <div id="dcn-panel" class="dcn-panel" style="display:none;">
+      <div class="phase-label" id="dcn-phase-name">idle</div>
+      <div class="progress-row"><span>Empty room</span><span id="dcn-p1-count">0 samples</span></div>
+      <div class="progress-bar"><div class="fill" id="dcn-p1-bar" style="width:0%;background:var(--accent);"></div></div>
+      <div class="progress-row"><span>Movement</span><span id="dcn-p2-count">0 samples</span></div>
+      <div class="progress-bar"><div class="fill" id="dcn-p2-bar" style="width:0%;background:var(--present);"></div></div>
+      <button class="phase-btn" id="dcn-btn">Record Empty Room</button>
+    </div>
+
+    <h3>Actions</h3>
+    <div class="btn-row">
+      <button class="btn btn-primary" id="btn-recalibrate" style="flex:1">Recalibrate Baseline</button>
+      <button class="btn btn-warn" id="btn-recalibrate-det" style="flex:1">Recalibrate Detection</button>
+    </div>
+    <button class="btn" onclick="fitAllCharts()">Fit Charts to Data</button>
+
+    <h3>CSI Config (ESP32)</h3>
+    <div class="setting-row"><label>LLTF</label><input type="checkbox" id="esp-lltf" checked></div>
+    <div class="setting-row"><label>HT-LTF</label><input type="checkbox" id="esp-htltf" checked></div>
+    <div class="setting-row"><label>STBC</label><input type="checkbox" id="esp-stbc" checked></div>
+    <div class="setting-row"><label>LTF Merge</label><input type="checkbox" id="esp-merge" checked></div>
+    <div class="setting-row"><label>Chan Filter</label><input type="checkbox" id="esp-filter"></div>
+    <div class="setting-row">
+      <label>Bandwidth</label>
+      <select id="esp-bw" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:2px 4px;border-radius:3px;font-size:12px;">
+        <option value="40" selected>HT40</option>
+        <option value="20">HT20</option>
+      </select>
+    </div>
+
+    <h3>Filters</h3>
+    <div class="setting-row"><label>STO Correction</label><input type="checkbox" checked disabled></div>
+    <div class="setting-row"><label>Phase Delta</label><input type="checkbox" checked disabled></div>
+    <div class="setting-row"><label>Phase Center</label><input type="checkbox" id="set-phase-center" checked></div>
+    <div class="setting-row"><label>Subcarrier Reorder</label><input type="checkbox" id="set-reorder"></div>
+    <div class="setting-row"><label>Carrier Nulling</label><input type="checkbox" id="set-carrier-null"></div>
+    <div class="setting-row"><label>AGC Compensation</label><input type="checkbox" id="set-agc"></div>
+    <div class="setting-row"><label>RSSI Smoothing</label><input type="checkbox" id="set-rssi-smooth"></div>
+    <div class="setting-row"><label>RSSI α</label><input type="number" class="num-input" id="set-rssi-alpha" value="0.02" step="0.01" min="0.01" max="0.5"></div>
+    <div class="setting-row"><label>Hampel Filter</label><input type="checkbox" id="set-hampel"></div>
+    <div class="setting-row"><label>Lowpass Filter</label><input type="checkbox" id="set-lowpass"></div>
+    <div class="setting-row"><label>Lowpass Cutoff (Hz)</label><input type="number" class="num-input" id="set-cutoff" value="11.0" step="1" min="1" max="50"></div>
+
+    <h3>MAC Addresses</h3>
+    <select id="mac-select">
+      <option value="">All</option>
+    </select>
+    <div id="mac-info" style="margin-top:6px;font-size:10px;color:var(--text-dim);max-height:200px;overflow-y:auto;"></div>
+
+    <h3>WiFi Channel</h3>
+    <div style="font-size:10px;color:var(--text-dim);margin-bottom:2px;">2.4 GHz</div>
+    <div style="display:flex;flex-wrap:wrap;gap:3px;">
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="1"  onclick="setChannel(1)">1</button>
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="6"  onclick="setChannel(6)">6</button>
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="11" onclick="setChannel(11)">11</button>
+    </div>
+    <div style="font-size:10px;color:var(--text-dim);margin-top:6px;margin-bottom:2px;">
+      5 GHz <span title="C5 receiver only — esp-idf#18493 caveat applies" style="opacity:0.7;">⚠</span>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:3px;">
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="36"  onclick="setChannel(36)">36</button>
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="40"  onclick="setChannel(40)">40</button>
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="44"  onclick="setChannel(44)">44</button>
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="48"  onclick="setChannel(48)">48</button>
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="100" onclick="setChannel(100)">100</button>
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="149" onclick="setChannel(149)">149</button>
+      <button class="btn ch-btn" style="width:auto;padding:4px 8px;" data-ch="161" onclick="setChannel(161)">161</button>
+    </div>
+    <div style="display:flex;gap:4px;margin-top:6px;">
+      <input type="number" id="custom-channel" min="1" max="165" placeholder="Custom" class="num-input" style="width:60px;" list="ch-list">
+      <datalist id="ch-list">
+        <option value="1"><option value="6"><option value="11">
+        <option value="36"><option value="40"><option value="44"><option value="48">
+        <option value="52"><option value="56"><option value="60"><option value="64">
+        <option value="100"><option value="104"><option value="108"><option value="112">
+        <option value="116"><option value="120"><option value="124"><option value="128">
+        <option value="132"><option value="136"><option value="140"><option value="144">
+        <option value="149"><option value="153"><option value="157"><option value="161"><option value="165">
+      </datalist>
+      <button class="btn" style="width:auto;padding:4px 10px;" onclick="setChannel(parseInt(document.getElementById('custom-channel').value))">Set</button>
+    </div>
+
+    <h3>History</h3>
+    <div style="display:flex;gap:4px;margin-top:4px;">
+      <button class="btn" onclick="loadHistory(60)">1m</button>
+      <button class="btn" onclick="loadHistory(300)">5m</button>
+      <button class="btn" onclick="loadHistory(3600)">1h</button>
+      <button class="btn" onclick="loadHistory(86400)">24h</button>
+      <button class="btn ch-btn" id="btn-live" onclick="exitHistory()">Live</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const MAX_PTS = 2000;
+const N_SUBCARRIERS = 52;
+const SC_IDX = Array.from({length: N_SUBCARRIERS}, (_, i) => i - N_SUBCARRIERS / 2);
+
+const DARK_OPTS = {
+  axes: [
+    { stroke: "#555", grid: { stroke: "#222" }, ticks: { stroke: "#333" }, font: "10px monospace", values: (u, vals) => vals.map(v => +v.toFixed(1)) },
+    { stroke: "#555", grid: { stroke: "#222" }, ticks: { stroke: "#333" }, font: "10px monospace" },
+  ],
+  cursor: { drag: { x: true, y: true } },
+  legend: { show: true, live: true },
+};
+
+function makeSeries(labels, colors, widths) {
+  const series = [null];
+  for (let i = 0; i < labels.length; i++) {
+    series.push({ label: labels[i], stroke: colors[i], width: widths ? widths[i] : 1.5, show: true });
+  }
+  return series;
+}
+
+const SMOOTH = 0.03;
+function interpMax(prev, raw) { return raw >= prev ? raw : prev * (1 - SMOOTH) + raw * SMOOTH; }
+function interpMin(prev, raw) { return raw <= prev ? raw : prev * (1 - SMOOTH) + raw * SMOOTH; }
+
+const yrPres  = { min: 0,   max: 1.2 };
+const yrTurb  = { min: 0,   max: 20  };
+const yrEnt   = { min: 0,   max: 5   };
+const yrFeat  = { min: -3,  max: 3   };
+const yrRSSI  = { min: -100, max: -40 };
+const yrSpecAmp   = { min: -100, max: -20 };
+const yrSpecPhase = { min: -Math.PI, max: Math.PI };
+
+let tsBuf = [];
+let presBuf = [[], [], []];
+let turbBuf = [[], []];
+let entBuf  = [[], []];
+let featBuf = [[], []];
+let rssiBuf = [[], []];
+
+let specAmp   = new Array(N_SUBCARRIERS).fill(-100);
+let specPhase = new Array(N_SUBCARRIERS).fill(0);
+
+let plotPresence, plotSpecAmp, plotSpecPhase, plotTurb, plotEnt, plotFeat, plotRSSI;
+let allPlots = [];
+let currentChannel = null;
+let viewingHistory = false;
+
+function sizePlotToContainer(plot) {
+  const wrap = plot.root.closest(".plot-wrap");
+  if (wrap && wrap.clientWidth > 0 && wrap.clientHeight > 0) {
+    plot.setSize({ width: wrap.clientWidth, height: wrap.clientHeight });
+  }
+}
+
+function sizeAllPlots() {
+  requestAnimationFrame(() => { allPlots.forEach(sizePlotToContainer); });
+}
+
+const yRangePres  = () => [yrPres.min,  yrPres.max];
+const yRangeTurb  = () => [yrTurb.min,  yrTurb.max];
+const yRangeEnt   = () => [yrEnt.min,   yrEnt.max];
+const yRangeFeat  = () => [yrFeat.min,  yrFeat.max];
+const yRangeRSSI  = () => [yrRSSI.min,  yrRSSI.max];
+const yRangeSpecAmp   = () => [yrSpecAmp.min,   yrSpecAmp.max];
+const yRangeSpecPhase = () => [yrSpecPhase.min, yrSpecPhase.max];
+
+const xRange30s = (u) => {
+  const mx = u.data[0][u.data[0].length - 1];
+  return mx == null ? [Date.now() / 1000 - 30, Date.now() / 1000] : [mx - 30, mx];
+};
+
+function initPlots() {
+  plotPresence = new uPlot({
+    ...DARK_OPTS, width: 800, height: 160,
+    scales: { x: { time: true, range: xRange30s }, y: { auto: false, range: yRangePres } },
+    series: makeSeries(["Probability", "Confidence", "Threshold"], ["#4caf50", "#ff9800", "#ef5350"], [2, 1, 1]),
+  }, [[], [], [], []], document.getElementById("plot-presence"));
+
+  plotSpecAmp = new uPlot({
+    ...DARK_OPTS, width: 400, height: 200,
+    scales: { x: { time: false }, y: { auto: false, range: yRangeSpecAmp } },
+    series: makeSeries(["Amplitude (dB)"], ["#4fc3f7"], [1.5]),
+  }, [SC_IDX, specAmp], document.getElementById("plot-spectrum-amp"));
+
+  plotSpecPhase = new uPlot({
+    ...DARK_OPTS, width: 400, height: 200,
+    scales: { x: { time: false }, y: { auto: false, range: yRangeSpecPhase } },
+    series: makeSeries(["Phase (rad)"], ["#ff8a65"], [1.5]),
+  }, [SC_IDX, specPhase], document.getElementById("plot-spectrum-phase"));
+
+  plotTurb = new uPlot({
+    ...DARK_OPTS, width: 400, height: 200,
+    scales: { x: { time: true, range: xRange30s }, y: { auto: false, range: yRangeTurb } },
+    series: makeSeries(["Turbulence", "Variance"], ["#4fc3f7", "#ff8a65"]),
+  }, [[], [], []], document.getElementById("plot-turbulence"));
+
+  plotEnt = new uPlot({
+    ...DARK_OPTS, width: 400, height: 200,
+    scales: { x: { time: true, range: xRange30s }, y: { auto: false, range: yRangeEnt } },
+    series: makeSeries(["Shannon H", "Spectral H"], ["#81c784", "#ce93d8"]),
+  }, [[], [], []], document.getElementById("plot-entropy"));
+
+  plotFeat = new uPlot({
+    ...DARK_OPTS, width: 400, height: 200,
+    scales: { x: { time: true, range: xRange30s }, y: { auto: false, range: yRangeFeat } },
+    series: makeSeries(["Kurtosis", "Skewness"], ["#ffd54f", "#ef5350"]),
+  }, [[], [], []], document.getElementById("plot-features"));
+
+  plotRSSI = new uPlot({
+    ...DARK_OPTS, width: 400, height: 200,
+    scales: { x: { time: true, range: xRange30s }, y: { auto: false, range: yRangeRSSI } },
+    series: makeSeries(["RSSI (dBm)", "Mean Amp"], ["#4fc3f7", "#81c784"]),
+  }, [[], [], []], document.getElementById("plot-rssi"));
+
+  allPlots = [plotPresence, plotSpecAmp, plotSpecPhase, plotTurb, plotEnt, plotFeat, plotRSSI];
+  requestAnimationFrame(() => { requestAnimationFrame(sizeAllPlots); });
+}
+
+function clearBuffers() {
+  tsBuf = [];
+  presBuf = [[], [], []];
+  turbBuf = [[], []];
+  entBuf  = [[], []];
+  featBuf = [[], []];
+  rssiBuf = [[], []];
+}
+
+function updateYRanges() {
+  const rawAmpMin = Math.min(...specAmp);
+  const rawAmpMax = Math.max(...specAmp);
+  yrSpecAmp.min = interpMin(yrSpecAmp.min, rawAmpMin - 3);
+  yrSpecAmp.max = interpMax(yrSpecAmp.max, rawAmpMax + 3);
+
+  const rawPhaseMin = Math.min(...specPhase);
+  const rawPhaseMax = Math.max(...specPhase);
+  yrSpecPhase.min = interpMin(yrSpecPhase.min, rawPhaseMin - 0.2);
+  yrSpecPhase.max = interpMax(yrSpecPhase.max, rawPhaseMax + 0.2);
+
+  if (tsBuf.length === 0) return;
+
+  const allPres = [...presBuf[0]];
+  if (allPres.length > 0) {
+    yrPres.max = interpMax(yrPres.max, Math.max(...allPres) + 0.1);
+  }
+
+  const allTurb  = [...turbBuf[0], ...turbBuf[1]];
+  const allEnt   = [...entBuf[0],  ...entBuf[1]];
+  const allFeat  = [...featBuf[0], ...featBuf[1]];
+  const allRSSI  = [...rssiBuf[0], ...rssiBuf[1]];
+
+  const tMin = Math.min(...allTurb),  tMax = Math.max(...allTurb);
+  const eMin = Math.min(...allEnt),   eMax = Math.max(...allEnt);
+  const fMin = Math.min(...allFeat),  fMax = Math.max(...allFeat);
+  const rMin = Math.min(...allRSSI),  rMax = Math.max(...allRSSI);
+
+  yrTurb.min  = interpMin(yrTurb.min,  tMin);
+  yrTurb.max  = interpMax(yrTurb.max,  tMax * 1.1);
+  yrEnt.min   = interpMin(yrEnt.min,   eMin);
+  yrEnt.max   = interpMax(yrEnt.max,   eMax * 1.1);
+  yrFeat.min  = interpMin(yrFeat.min,  fMin - 0.5);
+  yrFeat.max  = interpMax(yrFeat.max,  fMax + 0.5);
+  yrRSSI.min  = interpMin(yrRSSI.min,  rMin - 3);
+  yrRSSI.max  = interpMax(yrRSSI.max,  rMax + 3);
+}
+
+function applyYScales() {
+  plotPresence.setScale("y", { min: yrPres.min, max: yrPres.max });
+  const tc = [plotTurb, plotEnt, plotFeat, plotRSSI];
+  const yr = [yrTurb, yrEnt, yrFeat, yrRSSI];
+  for (let i = 0; i < 4; i++) { tc[i].setScale("y", { min: yr[i].min, max: yr[i].max }); }
+  plotSpecAmp.setScale("y",   { min: yrSpecAmp.min,   max: yrSpecAmp.max });
+  plotSpecPhase.setScale("y", { min: yrSpecPhase.min, max: yrSpecPhase.max });
+}
+
+function forceSetData() {
+  if (tsBuf.length === 0) return;
+  try { plotPresence.setData([tsBuf, presBuf[0], presBuf[1], presBuf[2]]); } catch(e) {}
+  const tc = [plotTurb, plotEnt, plotFeat, plotRSSI];
+  const ds = [
+    [tsBuf, turbBuf[0], turbBuf[1]],
+    [tsBuf, entBuf[0],  entBuf[1]],
+    [tsBuf, featBuf[0], featBuf[1]],
+    [tsBuf, rssiBuf[0], rssiBuf[1]],
+  ];
+  for (let i = 0; i < 4; i++) { try { tc[i].setData(ds[i]); } catch(e) {} }
+  applyYScales();
+}
+
+let currentDetector = 'mvs';
+
+function handleUpdate(data) {
+  const ts = data.timestamp;
+  const f  = data.features;
+  const s  = data.status;
+  const p  = data.presence;
+
+  if (data.spectrum) {
+    const amp   = data.spectrum.amplitude;
+    const phase = data.spectrum.phase;
+    if (amp && amp.length) {
+      specAmp   = amp.map(v => 20 * Math.log10(Math.max(v, 1e-9)));
+      specPhase = phase.slice();
+      plotSpecAmp.setData([SC_IDX, specAmp]);
+      plotSpecPhase.setData([SC_IDX, specPhase]);
+    }
+  }
+
+  if (!f) return;
+
+  tsBuf.push(ts);
+  turbBuf[0].push(f.spatial_turbulence);
+  turbBuf[1].push(f.variance);
+  entBuf[0].push(f.entropy);
+  entBuf[1].push(f.spectral_entropy);
+  featBuf[0].push(f.kurtosis);
+  featBuf[1].push(f.skewness);
+  rssiBuf[0].push(f.rssi_mean);
+  rssiBuf[1].push(f.mean_amplitude);
+
+  if (p) {
+    presBuf[0].push(p.probability);
+    presBuf[1].push(p.confidence);
+    presBuf[2].push(p.detected ? 1.0 : 0.0);
+  } else {
+    presBuf[0].push(0);
+    presBuf[1].push(0);
+    presBuf[2].push(0);
+  }
+
+  if (tsBuf.length > MAX_PTS) {
+    const excess = tsBuf.length - MAX_PTS;
+    tsBuf.splice(0, excess);
+    presBuf.forEach(b => b.splice(0, excess));
+    turbBuf.forEach(b => b.splice(0, excess));
+    entBuf.forEach(b  => b.splice(0, excess));
+    featBuf.forEach(b => b.splice(0, excess));
+    rssiBuf.forEach(b => b.splice(0, excess));
+  }
+
+  if (!viewingHistory) {
+    updateYRanges();
+    forceSetData();
+  }
+
+  frameCount = s.frame_count;
+  document.getElementById("frameCount").textContent = frameCount + " frames";
+  document.getElementById("stat-frames").textContent = frameCount;
+  document.getElementById("stat-turb").textContent = f.spatial_turbulence.toFixed(2);
+  document.getElementById("stat-rssi").textContent = f.rssi_mean.toFixed(1);
+
+  if (data.gain) {
+    document.getElementById("stat-agc").textContent = data.gain.agc_gain;
+    document.getElementById("stat-fft").textContent = data.gain.fft_gain;
+    document.getElementById("stat-comp").textContent = data.gain.compensate_gain.toFixed(3);
+  }
+
+  if (p) {
+    const pct = (p.probability * 100).toFixed(0);
+    document.getElementById("stat-presence").textContent = pct + "%";
+    document.getElementById("stat-presence").style.color = p.detected ? "var(--present)" : "var(--absent)";
+
+    const badge = document.getElementById("presenceBadge");
+    if (!p.probability && p.method === undefined) {
+      badge.textContent = "CALIBRATING";
+      badge.className = "presence-badge calibrating";
+    } else if (p.detected) {
+      badge.textContent = "PRESENT " + pct + "%";
+      badge.className = "presence-badge present";
+    } else {
+      badge.textContent = "ABSENT " + pct + "%";
+      badge.className = "presence-badge absent";
+    }
+
+    if (p.dcn_progress) updateDcnUI(p.dcn_progress);
+  }
+
+  document.getElementById("calStatus").textContent =
+    s.calibration_complete ? "Calibrated ✓" : "Calibrating " + Math.round(s.calibration_progress * 100) + "%";
+
+  const now = Date.now();
+  if (now - lastCountTime > 1000) {
+    const rate = ((frameCount - lastCount) / ((now - lastCountTime) / 1000)).toFixed(0);
+    document.getElementById("packetRate").textContent = rate + " pkt/s";
+    lastCount = frameCount;
+    lastCountTime = now;
+  }
+}
+
+let ws, reconnectTimer;
+let frameCount = 0, lastCountTime = Date.now(), lastCount = 0;
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onopen = () => {
+    document.getElementById("connIndicator").className = "indicator on";
+    document.getElementById("connText").textContent = "Connected";
+    clearTimeout(reconnectTimer);
+  };
+  ws.onclose = () => {
+    document.getElementById("connIndicator").className = "indicator off";
+    document.getElementById("connText").textContent = "Disconnected";
+    reconnectTimer = setTimeout(connect, 2000);
+  };
+  ws.onerror = () => ws.close();
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === "update") handleUpdate(msg.data);
+    else if (msg.type === "mac_update") updateMacs(msg.data);
+    else if (msg.type === "channel_changed") applyChannel(msg.data.channel);
+    else if (msg.type === "dcn_train_error") showToast("⚠ Training failed: " + (msg.data.error || "unknown"));
+  };
+}
+
+function updateMacs(data) {
+  const macs = data.macs || [];
+  const stats = data.stats || {};
+  const sel = document.getElementById("mac-select");
+  const existing = new Set(Array.from(sel.options).map(o => o.value));
+  macs.forEach(m => {
+    if (!existing.has(m)) {
+      const o = document.createElement("option");
+      o.value = m;
+      o.textContent = m;
+      sel.appendChild(o);
+    }
+  });
+  const info = document.getElementById("mac-info");
+  if (Object.keys(stats).length > 0) {
+    info.innerHTML = Object.entries(stats).map(([mac, s]) =>
+      `<div style="padding:3px 0;border-bottom:1px solid var(--border);">` +
+      `<div style="display:flex;justify-content:space-between;">` +
+      `<span style="color:var(--accent);font-family:monospace;font-size:10px;">${mac}</span>` +
+      `<span style="font-size:10px;">${s.pkt_s} pkt/s</span></div>` +
+      `<div style="display:flex;gap:8px;font-size:9px;margin-top:1px;">` +
+      `<span>ch ${s.ch}</span>` +
+      `<span>${s.rssi} dBm</span>` +
+      `<span style="color:var(--accent3);">${s.n_sub || '?'} sub</span>` +
+      `</div></div>`
+    ).join("");
+  }
+  if (data.current_channel && !currentChannel) applyChannel(data.current_channel);
+}
+
+function applyChannel(ch) {
+  if (!ch) return;
+  currentChannel = ch;
+  document.getElementById("current-channel").textContent = "Ch " + ch;
+  document.querySelectorAll(".ch-btn").forEach(btn => {
+    btn.classList.toggle("ch-active", parseInt(btn.dataset.ch) === ch);
+  });
+}
+
+function fetchInitialChannel() {
+  fetch("/api/status").then(r => r.json()).then(d => {
+    if (d.configured_channel) applyChannel(d.configured_channel);
+    if (d.seen_macs && d.seen_macs.length > 0) {
+      const stats = d.mac_stats || {};
+      const macInfo = {};
+      d.seen_macs.forEach(m => {
+        if (stats[m]) macInfo[m] = { ch: stats[m].channel, rssi: Math.round(stats[m].rssi), pkt_s: stats[m].pkt_rate };
+      });
+      updateMacs({ macs: d.seen_macs, stats: macInfo, current_channel: d.current_channel });
+    }
+  }).catch(() => {});
+}
+
+function fitAllCharts() {
+  yrPres.min = 0; yrPres.max = 1.2;
+  yrTurb.min  = 0;   yrTurb.max  = 20;
+  yrEnt.min   = 0;   yrEnt.max   = 5;
+  yrFeat.min  = -3;  yrFeat.max  = 3;
+  yrRSSI.min  = -100; yrRSSI.max = -40;
+  yrSpecAmp.min   = -100; yrSpecAmp.max   = -20;
+  yrSpecPhase.min = -Math.PI; yrSpecPhase.max = Math.PI;
+  if (tsBuf.length > 0) { updateYRanges(); forceSetData(); }
+  showToast("Charts rescaled");
+}
+
+function setChannel(ch) {
+  if (!ch || ch < 1) return;
+  fetch("/api/channel", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({channel: ch}) })
+    .then(r => r.json()).then(d => { if (d.status === "ok") { applyChannel(ch); showToast("Channel set to " + ch); } })
+    .catch(e => console.error("Channel set failed:", e));
+}
+
+function sendEspConfig(key, value) {
+  const cmd = key === "BW" ? `BW ${value}` : `CONFIG ${key} ${value ? "on" : "off"}`;
+  fetch("/api/esp-command", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({cmd}) })
+    .then(r => r.json()).then(d => { if (d.status === "ok") showToast(cmd); else showToast("Failed: " + (d.detail || "")); })
+    .catch(e => showToast("ESP command failed"));
+}
+
+function showToast(msg) {
+  let toast = document.getElementById("toast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "toast";
+    toast.style.cssText = "position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--accent);color:#000;padding:8px 18px;border-radius:6px;font-size:13px;font-weight:600;z-index:9999;opacity:0;transition:opacity 0.3s;";
+    document.body.appendChild(toast);
+  }
+  toast.textContent = msg;
+  toast.style.opacity = "1";
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => { toast.style.opacity = "0"; }, 2000);
+}
+
+const checkboxMap = { "set-reorder": "enable_reorder", "set-carrier-null": "enable_carrier_null", "set-agc": "enable_agc", "set-phase-center": "enable_phase_center", "set-rssi-smooth": "enable_rssi_smooth", "set-hampel": "enable_hampel", "set-lowpass": "enable_lowpass" };
+Object.entries(checkboxMap).forEach(([id, key]) => {
+  document.getElementById(id).addEventListener("change", e => sendSettings({ [key]: e.target.checked }));
+});
+document.getElementById("set-cutoff").addEventListener("change", e => sendSettings({ lowpass_cutoff: parseFloat(e.target.value) }));
+document.getElementById("set-rssi-alpha").addEventListener("change", e => sendSettings({ rssi_alpha: parseFloat(e.target.value) }));
+document.getElementById("btn-recalibrate").addEventListener("click", () => {
+  fetch("/api/recalibrate", { method: "POST" });
+  showToast("Baseline recalibrating...");
+});
+document.getElementById("btn-recalibrate-det").addEventListener("click", () => {
+  fetch("/api/recalibrate-detection", { method: "POST" });
+  showToast("Detection recalibrating...");
+});
+document.getElementById("mac-select").addEventListener("change", e => {
+  const mac = e.target.value;
+  clearBuffers();
+  fetch("/api/mac-filter", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ mac: mac || null }) })
+    .then(r => r.json()).then(d => showToast(mac ? "Filtering: " + mac : "Showing all MACs"));
+});
+
+document.getElementById("detector-select").addEventListener("change", e => {
+  currentDetector = e.target.value;
+  sendSettings({ detection_method: currentDetector });
+  const dcnPanel = document.getElementById("dcn-panel");
+  dcnPanel.style.display = currentDetector === "dcn" ? "block" : "none";
+  showToast("Detector: " + currentDetector);
+});
+
+document.getElementById("dcn-btn").addEventListener("click", () => {
+  const btn = document.getElementById("dcn-btn");
+  const phase = window._dcnPhase || 0;
+  let nextPhase;
+  // IDLE=0 → start collecting empty (1)
+  // COLLECTING_EMPTY=1 → stop, mark empty done (2)
+  // EMPTY_DONE=2 → start collecting occupied (3)
+  // COLLECTING_OCCUPIED=3 → stop, ready to train (4)
+  // READY_TRAIN=4 → start training (5)
+  if (phase === 0) nextPhase = 1;
+  else if (phase === 1) nextPhase = 2;
+  else if (phase === 2) nextPhase = 3;
+  else if (phase === 3) nextPhase = 4;
+  else if (phase === 4) nextPhase = 5;
+  else return;
+  btn.disabled = true;
+  fetch("/api/dcn-phase", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ phase: nextPhase }) })
+    .then(r => r.json()).then(d => {
+      btn.disabled = false;
+      if (d.status === "ok") showToast(dcnLabelForPhase(nextPhase));
+      else if (d.detail) showToast("⚠ " + d.detail);
+    })
+    .catch(() => { btn.disabled = false; });
+});
+
+function dcnLabelForPhase(p) {
+  const labels = {1:"Recording empty room...", 2:"Empty room done", 3:"Recording movement...", 4:"Movement done", 5:"Training DCN..."};
+  return labels[p] || "DCN";
+}
+
+function updateDcnUI(prog) {
+  if (!prog || currentDetector !== 'dcn') return;
+  window._dcnPhase = prog.phase;
+  const panel = document.getElementById("dcn-panel");
+  panel.style.display = "block";
+
+  const p1n = prog.phase1_samples || 0;
+  const p2n = prog.phase2_samples || 0;
+
+  document.getElementById("dcn-p1-count").textContent = p1n + " samples";
+  document.getElementById("dcn-p2-count").textContent = p2n + " samples";
+  document.getElementById("dcn-p1-bar").style.width = Math.min(100, p1n * 1) + "%";
+  document.getElementById("dcn-p2-bar").style.width = Math.min(100, p2n * 1) + "%";
+
+  const btn = document.getElementById("dcn-btn");
+  const phaseName = document.getElementById("dcn-phase-name");
+
+  // Phase: 0=idle, 1=collecting_empty, 2=empty_done, 3=collecting_occupied, 4=ready_train, 5=training, 6=calibrated
+  if (prog.is_calibrated) {
+    phaseName.textContent = "calibrated";
+    btn.textContent = "Calibrated ✓";
+    btn.disabled = true;
+    btn.className = "phase-btn";
+  } else if (prog.phase === 0) {
+    phaseName.textContent = "idle";
+    btn.textContent = "Record Empty Room";
+    btn.disabled = false;
+    btn.className = "phase-btn";
+  } else if (prog.phase === 1) {
+    phaseName.textContent = "recording empty room";
+    btn.textContent = "Stop (" + p1n + " samples)";
+    btn.disabled = false;
+    btn.className = "phase-btn recording";
+  } else if (prog.phase === 2) {
+    phaseName.textContent = "empty room captured";
+    btn.textContent = "Record Movement";
+    btn.disabled = false;
+    btn.className = "phase-btn";
+  } else if (prog.phase === 3) {
+    phaseName.textContent = "recording movement";
+    btn.textContent = "Stop (" + p2n + " samples)";
+    btn.disabled = false;
+    btn.className = "phase-btn recording";
+  } else if (prog.phase === 4) {
+    phaseName.textContent = "ready to train";
+    btn.textContent = "Train DCN Now";
+    btn.disabled = false;
+    btn.className = "phase-btn train";
+  } else if (prog.phase === 5) {
+    const pct = prog.train_epoch && prog.train_total ? Math.round(prog.train_epoch / prog.train_total * 100) : 0;
+    const lossStr = prog.train_loss != null ? prog.train_loss.toFixed(3) : "—";
+    phaseName.textContent = "training " + pct + "% (loss " + lossStr + ")";
+    btn.textContent = "Training " + pct + "%...";
+    btn.disabled = true;
+    btn.className = "phase-btn";
+    if (prog.train_error) {
+      phaseName.textContent = "error: " + prog.train_error;
+      btn.textContent = "Retry Train";
+      btn.disabled = false;
+      btn.className = "phase-btn train";
+    }
+  }
+}
+
+function sendSettings(data) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "settings", data }));
+}
+
+async function loadHistory(seconds) {
+  viewingHistory = true;
+  document.getElementById("btn-live")?.classList.add("ch-active");
+  const end = Date.now() / 1000;
+  const resp = await fetch(`/api/history?start=${end - seconds}&end=${end}&limit=5000`);
+  const result = await resp.json();
+  if (!result.data || result.data.length === 0) return;
+  const rows = result.data;
+  tsBuf = rows.map(r => r.timestamp);
+  presBuf = [rows.map(r => r.detection_score || 0), rows.map(r => r.confidence || 0), rows.map(r => r.presence_detected || 0)];
+  turbBuf = [rows.map(r => r.spatial_turbulence || 0), rows.map(r => r.variance || 0)];
+  entBuf = [rows.map(r => r.entropy || 0), rows.map(r => r.spectral_entropy || 0)];
+  featBuf = [rows.map(r => r.kurtosis || 0), rows.map(r => r.skewness || 0)];
+  rssiBuf = [rows.map(r => r.rssi_mean || 0), rows.map(r => r.mean_amplitude || 0)];
+  forceSetData();
+}
+
+function exitHistory() {
+  viewingHistory = false;
+  document.getElementById("btn-live")?.classList.remove("ch-active");
+  clearBuffers();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      initPlots();
+      connect();
+      fetchInitialChannel();
+
+      const espToggles = {lltf: "LLTF", htltf: "HTLTF", stbc: "STBC", merge: "MERGE", filter: "FILTER"};
+      Object.entries(espToggles).forEach(([id, key]) => {
+        const el = document.getElementById("esp-" + id);
+        if (el) el.addEventListener("change", () => sendEspConfig(key, el.checked));
+      });
+      const bwEl = document.getElementById("esp-bw");
+      if (bwEl) bwEl.addEventListener("change", () => sendEspConfig("BW", bwEl.value));
+    });
+  });
+});
+</script>
+</body>
+</html>
